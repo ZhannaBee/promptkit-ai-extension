@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>PromptKit Automated Browser Test Harness</title>
+  <style>
+    body { font-family: sans-serif; padding: 20px; }
+    .mock-editor { width: 420px; min-height: 60px; border: 1px solid #999; padding: 8px; margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <!-- Mock 1: ChatGPT Textarea -->
+  <section id="mock-chatgpt">
+    <textarea id="prompt-textarea" class="mock-editor" placeholder="Message ChatGPT"></textarea>
+  </section>
+
+  <!-- Mock 1b: ChatGPT ProseMirror ContentEditable -->
+  <section id="mock-chatgpt-pm">
+    <div id="chatgpt-pm-editor" class="ProseMirror mock-editor" contenteditable="true"><p></p></div>
+  </section>
+
+  <!-- Mock 2: Claude ProseMirror ContentEditable -->
+  <section id="mock-claude">
+    <div id="claude-editor" class="ProseMirror mock-editor" contenteditable="true"><p></p></div>
+  </section>
+
+  <!-- Mock 3: Google Gemini Quill ContentEditable -->
+  <section id="mock-gemini">
+    <rich-textarea>
+      <div id="gemini-editor" class="ql-editor mock-editor" contenteditable="true" role="textbox"><p></p></div>
+    </rich-textarea>
+  </section>
+
+  <pre id="test-result"></pre>
+
+  <script>
+    // Prevent default auto-attach so each test injects isolated storage & fetch mocks cleanly
+    window.__PROMPTKIT_DISABLE_AUTO_ATTACH__ = true;
+  </script>
+  <script src="../extension/lib/template-engine.js"></script>
+  <script src="../extension/lib/starter-prompts.js"></script>
+  <script src="../extension/lib/license-manager.js"></script>
+  <script src="../extension/lib/prompt-store.js"></script>
+  <script src="../extension/lib/editor-injector.js"></script>
+  <script src="../extension/content/content.js"></script>
+
+  <script>
+    (async function runSuite() {
+      const PK = window.PromptKit;
+      const results = [];
+      const artifacts = {};
+
+      function assert(cond, msg) {
+        if (!cond) throw new Error(msg || 'Assertion failed');
+      }
+
+      function assertEqual(actual, expected, msg) {
+        if (actual !== expected) {
+          throw new Error((msg || 'Mismatch') + ': expected ' + JSON.stringify(expected) + ', got ' + JSON.stringify(actual));
+        }
+      }
+
+      async function test(name, fn) {
+        try {
+          await fn();
+          results.push({ name, passed: true });
+        } catch (err) {
+          results.push({ name, passed: false, error: err && err.message ? err.message : String(err) });
+        }
+      }
+
+      function createMemStorage() {
+        const mem = Object.create(null);
+        return {
+          _mem: mem,
+          async get(keys) {
+            const list = Array.isArray(keys) ? keys : [keys];
+            const out = {};
+            for (const k of list) {
+              if (k in mem) out[k] = JSON.parse(JSON.stringify(mem[k]));
+            }
+            return out;
+          },
+          async set(items) {
+            for (const [k, v] of Object.entries(items)) {
+              mem[k] = JSON.parse(JSON.stringify(v));
+            }
+          },
+          async remove(keys) {
+            const list = Array.isArray(keys) ? keys : [keys];
+            for (const k of list) delete mem[k];
+          }
+        };
+      }
+
+      function waitTick(ms) {
+        return new Promise((r) => setTimeout(r, ms || 25));
+      }
+
+      // 1. Starter Prompts Preload (5 practical templates)
+      await test('First-install auto-preloads 5 practical starter prompts & prevents re-seeding after deletion', async () => {
+        const storage = createMemStorage();
+        const lm = PK.LicenseManager.createLicenseManager({ storage });
+        const store = PK.PromptStore.createPromptStore({ storage, licenseManager: lm });
+
+        const vault = await store.getVault();
+        assertEqual(vault.prompts.length, 5, 'Starter prompt count');
+        assertEqual(vault.folders.length, 3, 'Starter folder count');
+
+        const titles = vault.prompts.map((p) => p.title);
+        assert(titles.includes('Email Polish'), 'Missing Email Polish starter');
+        assert(titles.includes('Meeting Notes Summary'), 'Missing Meeting Notes Summary starter');
+        assert(titles.includes('Senior Code Review'), 'Missing Senior Code Review starter');
+        assert(titles.includes('Natural Translation'), 'Missing Natural Translation starter');
+        assert(titles.includes('Executive Report Draft'), 'Missing Executive Report Draft starter');
+
+        // Delete one starter and reload — must stay 4 (not re-seeded)
+        await store.deletePrompt(vault.prompts[0].id);
+        const reloaded = await store.getVault();
+        assertEqual(reloaded.prompts.length, 4, 'Deleted starter must not be re-seeded');
+      });
+
+      // 2. Template Engine ({{variable}} extraction, defaults, order, $ safety, Korean UTF-8)
+      await test('TemplateEngine extracts ordered unique {{variables}}, defaults, and safely substitutes Korean & $ literals', async () => {
+        const tpl = 'Write on {{topic}} for {{audience:executives}} in {{tone:concise}} style. Repeat {{topic}} with budget {{budget}}.';
+        const vars = PK.TemplateEngine.extractVariables(tpl);
+        assertEqual(vars.length, 4, 'Unique variable count');
+        assertEqual(vars.map((v) => v.name).join(','), 'topic,audience,tone,budget', 'Variable order');
+        assertEqual(vars[1].defaultValue, 'executives', 'Default value extracted');
+
+        const rendered = PK.TemplateEngine.renderTemplate(tpl, {
+          topic: 'Q4 AI 전략',
+          budget: '$100 $& $1'
+        });
+        assert(rendered.includes('Q4 AI 전략'), 'Korean substitution failed');
+        assert(rendered.includes('executives'), 'Default fallback failed');
+        assert(rendered.includes('concise'), 'Default fallback failed');
+        assert(rendered.includes('$100 $& $1'), 'Dollar sign literal corrupted');
+        assert(!rendered.includes('{{'), 'Unreplaced placeholder remained');
+      });
+
+      // 3. Free 10-prompt & 3-folder limit enforcement + Pro unlock via Gumroad API
+      await test('Free tier blocks 11th prompt, 4th folder & JSON backup; Gumroad Pro verification unlocks all', async () => {
+        const storage = createMemStorage();
+        const requests = [];
+        let nowMs = Date.UTC(2026, 11, 4, 12, 0, 0);
+
+        const mockFetch = async (url, init) => {
+          requests.push({ url, init });
+          return {
+            ok: true,
+            status: 200,
+            async json() {
+              return {
+                success: true,
+                uses: 1,
+                purchase: {
+                  email: 'buyer@cleanparselab.dev',
+                  refunded: false,
+                  chargebacked: false,
+                  disputed: false
+                }
+              };
+            }
+          };
+        };
+
+        const lm = PK.LicenseManager.createLicenseManager({
+          storage,
+          fetchFn: mockFetch,
+          nowFn: () => new Date(nowMs)
+        });
+        const store = PK.PromptStore.createPromptStore({
+          storage,
+          licenseManager: lm,
+          nowFn: () => new Date(nowMs)
+        });
+
+        // Starts with 5 starters -> add 5 more to reach Free cap of 10
+        for (let i = 1; i <= 5; i++) {
+          const r = await store.addPrompt({
+            title: 'Custom Prompt #' + i,
+            folder: 'Writing',
+            body: 'Body content ' + i
+          });
+          assert(r.ok, 'Prompt #' + i + ' should succeed within Free cap of 10');
+        }
+        assertEqual((await store.getVault()).prompts.length, 10, 'Should have 10 prompts');
+
+        // 11th prompt MUST be blocked on Free
+        const blockedPrompt = await store.addPrompt({
+          title: 'Blocked 11th Prompt',
+          folder: 'Writing',
+          body: 'Should fail on Free'
+        });
+        assert(!blockedPrompt.ok && blockedPrompt.proRequired && blockedPrompt.error === 'free_prompt_limit', '11th prompt must be blocked');
+
+        // 4th folder MUST be blocked on Free
+        const blockedFolder = await store.addFolder('Marketing');
+        assert(!blockedFolder.ok && blockedFolder.proRequired && blockedFolder.error === 'free_folder_limit', '4th folder must be blocked');
+
+        // JSON backup & restore MUST be blocked on Free
+        const blockedExport = await store.exportBackupJson();
+        assert(!blockedExport.ok && blockedExport.proRequired, 'JSON export must be blocked on Free');
+        const blockedImport = await store.importBackupJson('{"prompts":[]}');
+        assert(!blockedImport.ok && blockedImport.proRequired, 'JSON import must be blocked on Free');
+
+        // Verify Gumroad Pro License Key
+        const verifyRes = await lm.verifyLicenseKey('PKIT-9988-7766-5544');
+        assert(verifyRes.ok && verifyRes.tier === 'pro', 'Gumroad verification should unlock Pro');
+        assertEqual(requests.length, 1, 'Should make exactly 1 Gumroad POST call');
+        assertEqual(requests[0].url, 'https://api.gumroad.com/v2/licenses/verify', 'Exact Gumroad endpoint');
+        assertEqual(requests[0].init.method, 'POST', 'Must use POST');
+        assert(requests[0].init.body.includes('license_key=PKIT-9988-7766-5544'), 'License key missing in POST body');
+
+        // Now 4th folder and 11th prompt succeed!
+        const okFolder = await store.addFolder('Marketing');
+        assert(okFolder.ok, 'Pro should unlock unlimited folders');
+        const okPrompt = await store.addPrompt({
+          title: 'Pro Launch Announcement (한글)',
+          folder: 'Marketing',
+          body: 'Announce {{product}} to {{audience}} with key highlight: {{highlight}}'
+        });
+        assert(okPrompt.ok && okPrompt.total === 11, 'Pro should unlock 11th+ prompt');
+
+        // Pro JSON Backup & Restore round-trip
+        const exp = await store.exportBackupJson();
+        assert(exp.ok && exp.count === 11, 'Pro JSON export should include all 11 prompts');
+        artifacts.backupJson = exp.json;
+
+        // Delete a prompt, then restore via replace mode
+        await store.deletePrompt(okPrompt.prompt.id);
+        assertEqual((await store.getVault()).prompts.length, 10, 'Prompt deleted before restore');
+
+        const imp = await store.importBackupJson(exp.json, { mode: 'replace' });
+        assert(imp.ok && imp.importedCount === 11 && imp.totalPrompts === 11, 'JSON restore should recover all 11 prompts');
+
+        // Invalid JSON schema should fail gracefully
+        const badImp = await store.importBackupJson('{"not_prompts": true}');
+        assert(!badImp.ok && badImp.error === 'invalid_schema', 'Invalid backup schema should be rejected');
+      });
+
+      // 4. Gumroad Refund Revocation + 30-day Offline Grace Period
+      await test('Gumroad license enforces 30-day offline grace, expires on day 31, and revokes refunded keys', async () => {
+        const storage = createMemStorage();
+        const DAY = 24 * 60 * 60 * 1000;
+        let nowMs = Date.UTC(2026, 11, 1, 0, 0, 0);
+        let mockMode = 'valid';
+
+        const mockFetch = async () => {
+          if (mockMode === 'offline') {
+            throw new Error('Failed to fetch');
+          }
+          if (mockMode === 'refunded') {
+            return {
+              ok: true,
+              status: 200,
+              async json() {
+                return {
+                  success: true,
+                  purchase: { email: 'user@example.com', refunded: true }
+                };
+              }
+            };
+          }
+          return {
+            ok: true,
+            status: 200,
+            async json() {
+              return {
+                success: true,
+                uses: 1,
+                purchase: { email: 'user@example.com', refunded: false }
+              };
+            }
+          };
+        };
+
+        const lm = PK.LicenseManager.createLicenseManager({
+          storage,
+          fetchFn: mockFetch,
+          nowFn: () => new Date(nowMs)
+        });
+
+        // Day 0: Activate online
+        const act = await lm.verifyLicenseKey('GUMROAD-LIVE-KEY-1234');
+        assert(act.ok && act.tier === 'pro', 'Initial activation failed');
+
+        // Day 15: Offline -> stays Pro under 30-day grace
+        nowMs += 15 * DAY;
+        mockMode = 'offline';
+        const grace = await lm.reverifyCachedLicense({ force: true });
+        assert(grace.ok && grace.tier === 'pro' && grace.offlineGrace === true, 'Day 15 offline should stay in grace');
+        const stateDay15 = await lm.getLicenseState();
+        assert(stateDay15.active && stateDay15.offlineDaysRemaining === 15, 'Should report 15 days remaining');
+
+        // Day 31: Still offline -> 30-day grace expired -> Free
+        nowMs += 16 * DAY; // total 31 days since last online verification
+        const expired = await lm.reverifyCachedLicense({ force: true });
+        assert(!expired.ok && expired.error === 'offline_grace_expired', 'Day 31 offline must expire grace');
+        const stateDay31 = await lm.getLicenseState();
+        assert(!stateDay31.active && stateDay31.tier === 'free' && stateDay31.offlineGraceExpired, 'Day 31 state must be Free');
+
+        // Reconnect online -> valid again -> Pro restored
+        mockMode = 'valid';
+        const restored = await lm.reverifyCachedLicense({ force: true });
+        assert(restored.ok && restored.tier === 'pro', 'Online re-verify should restore Pro');
+
+        // Refund occurs on Gumroad -> immediate revocation!
+        nowMs += 2 * DAY;
+        mockMode = 'refunded';
+        const revoked = await lm.reverifyCachedLicense({ force: true });
+        assert(!revoked.ok && revoked.error === 'license_revoked', 'Refunded key must be revoked');
+        const stateRevoked = await lm.getLicenseState();
+        assert(!stateRevoked.active && stateRevoked.tier === 'free', 'Revoked key must downgrade to Free');
+      });
+
+      // 5. ChatGPT <textarea> Mock: /p trigger + URL non-trigger + Free {{var}} Pro-gate + raw insert + InputEvent
+      await test('ChatGPT <textarea>: /p opens Shadow DOM palette, ignores URL/p, gates {{vars}} on Free, inserts safely with InputEvent', async () => {
+        const storage = createMemStorage();
+        const lm = PK.LicenseManager.createLicenseManager({ storage });
+        const store = PK.PromptStore.createPromptStore({ storage, licenseManager: lm });
+        const ctrl = PK.createContentController({ promptStore: store, licenseManager: lm });
+        ctrl.attach();
+
+        const ta = document.getElementById('prompt-textarea');
+        let inputEventsFired = 0;
+        ta.addEventListener('input', () => { inputEventsFired += 1; });
+
+        // False-positive guard: URL ending in /p must NOT trigger palette
+        ta.focus();
+        ta.value = 'Check https://example.com/p';
+        ta.setSelectionRange(ta.value.length, ta.value.length);
+        ta.dispatchEvent(new InputEvent('input', { bubbles: true, data: 'p' }));
+        await waitTick();
+        assert(!ctrl.getState().open, 'URL ending in /p must NOT open palette');
+
+        // Real trigger: "Hello /p"
+        ta.value = 'Hello /p';
+        ta.setSelectionRange(ta.value.length, ta.value.length);
+        inputEventsFired = 0;
+        ta.dispatchEvent(new InputEvent('input', { bubbles: true, data: 'p' }));
+        await waitTick();
+
+        assert(ctrl.getState().open, 'Typing /p in ChatGPT textarea must open Shadow DOM palette');
+        const sr = ctrl.getShadowRoot();
+        assert(sr && sr.querySelector('.pk-panel'), 'Shadow DOM .pk-panel must be rendered');
+
+        // Press Enter on first item (Email Polish — has {{variables}}) -> Free tier shows pro_gate view
+        const panel = sr.querySelector('.pk-panel');
+        panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await waitTick();
+        assertEqual(ctrl.getState().view, 'pro_gate', 'Free user selecting {{var}} prompt should see pro_gate');
+
+        // Click "Insert Raw Template"
+        const rawBtn = sr.querySelector('[data-action="insert-raw"]');
+        assert(rawBtn, 'Insert Raw Template button missing');
+        rawBtn.click();
+        await waitTick();
+
+        assert(!ctrl.getState().open, 'Palette should close after insertion');
+        assert(ta.value.startsWith('Hello Rewrite the email below'), 'ChatGPT textarea should replace /p cleanly: ' + ta.value);
+        assert(!ta.value.includes('/p'), '/p trigger token must be removed');
+        assert(inputEventsFired >= 1, 'InputEvent must fire on ChatGPT textarea for React state sync');
+
+        ctrl.detach();
+      });
+
+      // 6. Claude ProseMirror contenteditable: /p trigger + Pro {{variable}} mini-form fill + safe Selection insertion
+      await test('Claude ProseMirror contenteditable: /p -> ArrowDown/Enter -> Pro {{variable}} form fills & inserts cleanly', async () => {
+        const storage = createMemStorage();
+        const lm = PK.LicenseManager.createLicenseManager({
+          storage,
+          fetchFn: async () => ({
+            ok: true,
+            status: 200,
+            async json() { return { success: true, uses: 1, purchase: { email: 'pro@test.dev', refunded: false } }; }
+          })
+        });
+        await lm.verifyLicenseKey('CLAUDE-PRO-TEST-9999');
+        const store = PK.PromptStore.createPromptStore({ storage, licenseManager: lm });
+        const ctrl = PK.createContentController({ promptStore: store, licenseManager: lm });
+        ctrl.attach();
+
+        const editor = document.getElementById('claude-editor');
+        editor.innerHTML = '<p>Context: /p</p>';
+        let inputEventsFired = 0;
+        editor.addEventListener('input', () => { inputEventsFired += 1; });
+
+        // Place caret right after "/p" inside the <p> text node
+        editor.focus();
+        const textNode = editor.querySelector('p').firstChild;
+        const range = document.createRange();
+        range.setStart(textNode, textNode.nodeValue.length);
+        range.setEnd(textNode, textNode.nodeValue.length);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+
+        editor.dispatchEvent(new InputEvent('input', { bubbles: true, data: 'p' }));
+        await waitTick();
+        assert(ctrl.getState().open, 'Typing /p in Claude ProseMirror must open palette');
+
+        const sr = ctrl.getShadowRoot();
+        const search = sr.querySelector('.pk-search');
+        search.value = 'Executive Report';
+        search.dispatchEvent(new Event('input', { bubbles: true }));
+        await waitTick();
+
+        // Select Executive Report Draft with Enter -> Pro opens dynamic {{variable}} mini-form
+        sr.querySelector('.pk-panel').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await waitTick();
+        assertEqual(ctrl.getState().view, 'variables', 'Pro user should open dynamic {{variable}} form');
+
+        // Fill {{topic}}, {{tone}}, {{key_points}}
+        const topicInput = sr.querySelector('[data-var-name="topic"]');
+        const pointsInput = sr.querySelector('[data-var-name="key_points"]');
+        assert(topicInput && pointsInput, 'Variable inputs missing');
+
+        topicInput.value = '2026 AI Productivity Benchmark';
+        topicInput.dispatchEvent(new Event('input', { bubbles: true }));
+        pointsInput.value = '3x faster prompting\nZero server cost';
+        pointsInput.dispatchEvent(new Event('input', { bubbles: true }));
+
+        sr.querySelector('[data-action="insert-filled"]').click();
+        await waitTick();
+
+        const finalText = PK.EditorInjector.getEditorText(editor);
+        assert(!finalText.includes('/p'), '/p must be removed from Claude ProseMirror');
+        assert(finalText.includes('Context: '), 'Existing prefix text must be preserved');
+        assert(finalText.includes('2026 AI Productivity Benchmark'), 'Filled {{topic}} must be inserted');
+        assert(finalText.includes('leadership'), 'Default {{audience:leadership}} must be substituted');
+        assert(finalText.includes('Zero server cost'), 'Multiline {{key_points}} must be inserted');
+        assert(!finalText.includes('{{'), 'No raw {{variable}} markers should remain');
+        assert(inputEventsFired >= 1, 'InputEvent must fire on Claude ProseMirror');
+
+        ctrl.detach();
+      });
+
+      // 7. Google Gemini Quill (.ql-editor) contenteditable: Alt+P shortcut + search + insertion
+      await test('Google Gemini Quill (.ql-editor): Alt+P shortcut opens palette, filters & inserts with InputEvent', async () => {
+        const storage = createMemStorage();
+        const lm = PK.LicenseManager.createLicenseManager({ storage });
+        const store = PK.PromptStore.createPromptStore({ storage, licenseManager: lm });
+        await store.addPrompt({
+          title: 'Quick TLDR',
+          folder: 'Productivity',
+          body: 'Summarize the above in 3 crisp bullet points.'
+        });
+
+        const ctrl = PK.createContentController({ promptStore: store, licenseManager: lm });
+        ctrl.attach();
+
+        const editor = document.getElementById('gemini-editor');
+        editor.innerHTML = '<p></p>';
+        let inputEventsFired = 0;
+        editor.addEventListener('input', () => { inputEventsFired += 1; });
+
+        editor.focus();
+        const p = editor.querySelector('p');
+        const r = document.createRange();
+        r.selectNodeContents(p);
+        r.collapse(false);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(r);
+
+        // Trigger Alt+P shortcut
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', code: 'KeyP', altKey: true, bubbles: true, cancelable: true }));
+        await waitTick();
+        assert(ctrl.getState().open, 'Alt+P must open Shadow DOM palette on Gemini');
+
+        const sr = ctrl.getShadowRoot();
+        const search = sr.querySelector('.pk-search');
+        search.value = 'TLDR';
+        search.dispatchEvent(new Event('input', { bubbles: true }));
+        await waitTick();
+
+        sr.querySelector('.pk-panel').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await waitTick();
+
+        const finalText = PK.EditorInjector.getEditorText(editor);
+        assert(finalText.includes('Summarize the above in 3 crisp bullet points.'), 'Prompt must be inserted into Gemini Quill editor: ' + finalText);
+        assert(inputEventsFired >= 1, 'InputEvent must fire on Gemini Quill editor');
+
+        ctrl.detach();
+      });
+
+      // 8. ChatGPT ProseMirror contenteditable: /p trigger + ArrowDown keyboard nav + insertion
+      await test('ChatGPT ProseMirror contenteditable: /p trigger + ArrowDown navigation + clean replacement', async () => {
+        const storage = createMemStorage();
+        const lm = PK.LicenseManager.createLicenseManager({ storage });
+        const store = PK.PromptStore.createPromptStore({ storage, licenseManager: lm });
+        await store.addPrompt({
+          title: 'Plain Checklist',
+          folder: 'Productivity',
+          body: 'Line 1: Audit\nLine 2: Ship'
+        });
+
+        const ctrl = PK.createContentController({ promptStore: store, licenseManager: lm });
+        ctrl.attach();
+
+        const editor = document.getElementById('chatgpt-pm-editor');
+        editor.innerHTML = '<p>/p</p>';
+        let inputEventsFired = 0;
+        editor.addEventListener('input', () => { inputEventsFired += 1; });
+
+        editor.focus();
+        const tn = editor.querySelector('p').firstChild;
+        const r = document.createRange();
+        r.setStart(tn, tn.nodeValue.length);
+        r.setEnd(tn, tn.nodeValue.length);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(r);
+
+        editor.dispatchEvent(new InputEvent('input', { bubbles: true, data: 'p' }));
+        await waitTick();
+        assert(ctrl.getState().open, 'ChatGPT ProseMirror /p should open palette');
+
+        const sr = ctrl.getShadowRoot();
+        const panel = sr.querySelector('.pk-panel');
+        // Move down then back up to verify ArrowDown/ArrowUp wrapping
+        panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+        panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+        panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        await waitTick();
+
+        const finalText = PK.EditorInjector.getEditorText(editor);
+        assert(!finalText.includes('/p'), '/p token must be removed from ChatGPT ProseMirror');
+        assert(finalText.includes('Line 1: Audit') && finalText.includes('Line 2: Ship'), 'Multi-line prompt must be inserted: ' + finalText);
+        assert(inputEventsFired >= 1, 'InputEvent must fire on ChatGPT ProseMirror');
+
+        ctrl.detach();
+      });
+
+      const allPassed = results.every((r) => r.passed);
+      document.getElementById('test-result').textContent = JSON.stringify({
+        allPassed,
+        results,
+        artifacts
+      });
+    })();
+  </script>
+</body>
+</html>

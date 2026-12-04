@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PromptKit — /p Prompt Vault</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div class="app">
+    <!-- Header -->
+    <header class="header">
+      <div class="brand">
+        <img class="brand-icon" src="../icons/icon32.png" width="28" height="28" alt="PromptKit icon">
+        <div class="brand-text">
+          <div class="brand-title">PromptKit</div>
+          <div class="brand-sub">/p Vault &amp; {{Variables}}</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <span id="tier-badge" class="badge badge-free">FREE</span>
+        <button id="theme-toggle" class="icon-btn" type="button" title="Toggle Dark / Light theme" aria-label="Toggle Dark or Light theme">☾</button>
+      </div>
+    </header>
+
+    <!-- Status / Toast Banner -->
+    <div id="status-banner" class="banner hidden" role="status" aria-live="polite"></div>
+
+    <!-- Quota & Shortcut Tip -->
+    <section class="quota-card">
+      <div class="quota-row">
+        <span id="quota-label" class="quota-label">5 / 10 Free prompts</span>
+        <span class="shortcut-hint">Type <kbd>/p</kbd> or <kbd>Alt+P</kbd></span>
+      </div>
+      <div class="quota-bar-track" id="quota-bar-track">
+        <div class="quota-bar-fill" id="quota-bar-fill"></div>
+      </div>
+    </section>
+
+    <!-- Main Vault View -->
+    <main id="vault-view" class="vault-view">
+      <!-- Search & Action Controls -->
+      <div class="controls-row">
+        <input id="search-input" class="input search-input" type="search" placeholder="Search prompts..." aria-label="Search prompts">
+        <button id="new-prompt-btn" class="btn btn-primary" type="button">+ New</button>
+      </div>
+
+      <!-- Folder Filter & Add Folder -->
+      <div class="folder-row">
+        <select id="folder-filter" class="select folder-select" aria-label="Filter by folder"></select>
+        <button id="toggle-folder-btn" class="btn btn-ghost btn-sm" type="button">+ Folder</button>
+      </div>
+
+      <form id="new-folder-form" class="inline-form hidden">
+        <input id="new-folder-input" class="input input-sm" type="text" maxlength="32" placeholder="New folder name...">
+        <button class="btn btn-primary btn-sm" type="submit">Add</button>
+        <button id="cancel-folder-btn" class="btn btn-ghost btn-sm" type="button">Cancel</button>
+      </form>
+
+      <!-- Prompt List -->
+      <div id="prompt-list" class="prompt-list" role="list"></div>
+    </main>
+
+    <!-- Add / Edit Prompt View -->
+    <section id="editor-view" class="editor-view hidden">
+      <div class="editor-head">
+        <h2 id="editor-heading" class="section-title">New Prompt</h2>
+        <button id="editor-cancel-top" class="btn btn-ghost btn-sm" type="button">← Back</button>
+      </div>
+      <form id="prompt-form" class="prompt-form">
+        <label class="field">
+          <span class="field-label">Title</span>
+          <input id="prompt-title" class="input" type="text" maxlength="100" required placeholder="e.g., Weekly Status Update">
+        </label>
+
+        <div class="field-grid">
+          <label class="field">
+            <span class="field-label">Folder</span>
+            <select id="prompt-folder" class="select"></select>
+          </label>
+          <label class="field">
+            <span class="field-label">Tag (optional)</span>
+            <input id="prompt-shortcut" class="input" type="text" maxlength="24" placeholder="e.g., status">
+          </label>
+        </div>
+
+        <label class="field">
+          <span class="field-label">Prompt Body <span class="field-hint">Use {{topic}}, {{tone:formal}}</span></span>
+          <textarea id="prompt-body" class="textarea" rows="6" required placeholder="Write your prompt template here. Add {{variables}} for instant Pro fill-in forms."></textarea>
+        </label>
+
+        <div id="detected-vars-wrap" class="detected-vars hidden">
+          <span class="detected-vars-label">Detected Variables:</span>
+          <div id="detected-vars-list" class="var-chips"></div>
+        </div>
+
+        <div class="editor-actions">
+          <button id="editor-cancel-btn" class="btn btn-ghost" type="button">Cancel</button>
+          <button id="editor-save-btn" class="btn btn-primary" type="submit">Save Prompt</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- Backup & Restore (Pro) -->
+    <section class="card compact-card">
+      <div class="card-head">
+        <span class="card-title">JSON Backup &amp; Restore</span>
+        <span id="backup-pro-pill" class="badge badge-pro-mini">PRO</span>
+      </div>
+      <div class="backup-actions">
+        <button id="export-json-btn" class="btn btn-secondary btn-sm" type="button">Export JSON</button>
+        <button id="import-json-btn" class="btn btn-secondary btn-sm" type="button">Import JSON</button>
+        <input id="import-file-input" class="hidden" type="file" accept=".json,application/json">
+      </div>
+    </section>
+
+    <!-- Gumroad Pro License Card -->
+    <section class="card license-card" id="license-card">
+      <div class="card-head">
+        <span class="card-title" id="license-title">PromptKit Pro ($9 One-Time)</span>
+        <a id="upgrade-link" class="link-pill" href="https://gumroad.com/l/promptkit-pro" target="_blank" rel="noopener noreferrer">Get Pro ↗</a>
+      </div>
+
+      <div id="license-free-panel">
+        <p class="license-desc">Unlock unlimited prompts &amp; folders, dynamic <code>{{variable}}</code> mini-forms, and full JSON backup/restore.</p>
+        <form id="license-form" class="license-form">
+          <input id="license-key-input" class="input input-sm" type="text" placeholder="Enter Gumroad license key..." autocomplete="off">
+          <button id="activate-btn" class="btn btn-primary btn-sm" type="submit">Activate</button>
+        </form>
+      </div>
+
+      <div id="license-pro-panel" class="hidden">
+        <div class="pro-meta">
+          <span id="pro-key-display" class="pro-key">****</span>
+          <span id="pro-status-note" class="pro-note">Verified via Gumroad</span>
+        </div>
+        <div class="pro-actions">
+          <button id="reverify-btn" class="btn btn-ghost btn-sm" type="button">Re-verify</button>
+          <button id="deactivate-btn" class="btn btn-danger-ghost btn-sm" type="button">Deactivate</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- CleanParse Lab Cross-Promotion Footer -->
+    <footer class="footer">
+      <div class="footer-brand">CleanParse Lab · 100% Local · Zero Servers</div>
+      <a id="chattable-promo-link" class="promo-link" href="https://github.com/ZhannaBee/chattable-ai-exporter" target="_blank" rel="noopener noreferrer">
+        Try ChatTable: Export AI tables to Excel (.xlsx) ↗
+      </a>
+    </footer>
+  </div>
+
+  <script src="../lib/template-engine.js"></script>
+  <script src="../lib/starter-prompts.js"></script>
+  <script src="../lib/license-manager.js"></script>
+  <script src="../lib/prompt-store.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>
