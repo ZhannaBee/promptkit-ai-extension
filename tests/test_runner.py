@@ -17,8 +17,10 @@ import functools
 import html
 import http.server
 import json
+import os
 from pathlib import Path
 import re
+import shutil
 import socketserver
 import struct
 import subprocess
@@ -29,18 +31,41 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 EXT_DIR = ROOT_DIR / "extension"
 
 CHROME_CANDIDATES = [
+    # Explicit override (CI, containers, custom installs)
+    *(Path(os.environ[var]) for var in ("CHROME_BIN", "PROMPTKIT_CHROME") if os.environ.get(var)),
+    # Windows
     Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
     Path(r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe"),
     Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
     Path(r"C:\Program Files\Microsoft\Edge\Application\msedge.exe"),
+    # macOS
+    Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+    Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+    Path("/Applications/Chromium.app/Contents/MacOS/Chromium"),
+    # Linux
+    Path("/usr/bin/google-chrome"),
+    Path("/usr/bin/google-chrome-stable"),
+    Path("/usr/bin/chromium"),
+    Path("/usr/bin/chromium-browser"),
+    Path("/usr/bin/microsoft-edge"),
+    Path("/snap/bin/chromium"),
 ]
+
+PATH_BINARY_NAMES = ("google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge")
 
 
 def find_browser() -> Path:
     for p in CHROME_CANDIDATES:
         if p.exists():
             return p
-    raise FileNotFoundError("Could not find Chrome or Edge binary for headless DOM tests.")
+    for name in PATH_BINARY_NAMES:
+        found = shutil.which(name)
+        if found:
+            return Path(found)
+    raise FileNotFoundError(
+        "Could not find Chrome or Edge binary for headless DOM tests. "
+        "Set CHROME_BIN to the browser executable path."
+    )
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):

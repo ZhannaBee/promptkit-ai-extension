@@ -15,8 +15,8 @@
 
   const CONFIG = {
     GUMROAD_VERIFY_URL: 'https://api.gumroad.com/v2/licenses/verify',
-    // Replace with your live Gumroad Product ID before publishing Pro purchases
-    GUMROAD_PRODUCT_ID: 'promptkit-pro-vault',
+    // Live Gumroad product (PromptKit Pro, $9 one-time, license key per sale)
+    GUMROAD_PRODUCT_ID: 'u3ZSRnE25aQzQif7pL3JvA==',
     GUMROAD_CHECKOUT_URL: 'https://gumroad.com/l/promptkit-pro',
     CHATTABLE_PROMO_URL: 'https://github.com/ZhannaBee/chattable-ai-exporter',
     FREE_MAX_PROMPTS: 10,

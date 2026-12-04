@@ -44,8 +44,13 @@ chrome_ext_promptkit/
 3. Click **Load unpacked** and select `chrome_ext_promptkit/extension/`
 4. Visit `chatgpt.com`, `claude.ai`, or `gemini.google.com` and type `/p` or press `Alt+P`
 
-### 2. Configure Live Gumroad Product ID Before Store Publishing
-Update `CONFIG.GUMROAD_PRODUCT_ID` and `CONFIG.GUMROAD_CHECKOUT_URL` in [extension/lib/license-manager.js](extension/lib/license-manager.js) (and update the checkout `href` in [extension/popup/popup.html](extension/popup/popup.html)).
+### 2. Gumroad Pro Product (configured for the live listing)
+`CONFIG.GUMROAD_PRODUCT_ID` and `CONFIG.GUMROAD_CHECKOUT_URL` in [extension/lib/license-manager.js](extension/lib/license-manager.js) (and the checkout `href` in [extension/popup/popup.html](extension/popup/popup.html)) point at the live **PromptKit Pro** product:
+
+- Product ID: `u3ZSRnE25aQzQif7pL3JvA==`
+- Checkout: `https://gumroad.com/l/promptkit-pro` ($9 one-time, license key issued per sale)
+
+Update both places only when replacing the Gumroad product.
 
 > Production builds intentionally contain **zero** hardcoded test or bypass keys. All Pro license verification uses Gumroad's official `POST https://api.gumroad.com/v2/licenses/verify` endpoint with refund revocation and a 30-day offline grace cache.
 
