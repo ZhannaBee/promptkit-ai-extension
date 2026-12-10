@@ -101,4 +101,4 @@ python scripts/build_package.py
 
 ## Listed on
 
-- [PromptKit on ExtensionFinder](https://extensionfinder.io/extension/promptkit-p-prompt-vault-variables-for-chatgpt-claude-gemini)
+- [PromptKit on Ext Watch](https://extwatch.com/extensions/promptkit-p-prompt-vault-variables-for-chatgpt-claude-gemini-oidlgdjckfaaoklgdahoofapplkbkigl)
