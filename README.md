@@ -1,6 +1,40 @@
 # PromptKit — `/p` Prompt Vault & `{{Variables}}` for ChatGPT, Claude & Gemini
 
-100% browser-local Chrome Extension (**Manifest V3**) by **CleanParse Lab** — type `/p` or press `Alt+P` inside **ChatGPT**, **Claude**, or **Google Gemini** to search saved prompts, fill dynamic `{{variables}}` in an inline Shadow DOM mini-form, and insert cleanly without breaking React, ProseMirror, or Quill editor state. Zero backend servers (`$0` server cost).
+Type `/p` or press `Alt+P` inside **ChatGPT**, **Claude**, or **Google Gemini** to search saved prompts, fill dynamic `{{variables}}` in an inline mini-form, and insert cleanly without breaking the editor. 100% browser-local, Manifest V3, no servers, no account.
+
+**Install:** [Chrome Web Store](https://chromewebstore.google.com/detail/oidlgdjckfaaoklgdahoofapplkbkigl) · [Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/kagdnehknojjopmdjpflocoihmhihdpo)
+**Pro ($9 one-time):** [Get the license key on Gumroad](https://9413612092659.gumroad.com/l/promptkit-pro)
+
+## What it does
+
+- **Instant `/p` and `Alt+P` command palette** in a Shadow DOM overlay, so it never clashes with the site's CSS.
+- **Full-text search** across prompt titles, folders, tags and prompt bodies.
+- **Keyboard only:** arrows to move, Tab to switch folders, Enter to insert, Esc to close.
+- **Smart `/p` detection** that ignores typed web addresses that merely end in `/p`.
+- **Framework-safe insertion** through native `InputEvent` and `Selection` APIs — React, ProseMirror and Quill editor state stays intact.
+- **5 practical starter prompts** preloaded on first install.
+- **Clean dark/light vault popup** to create, edit, delete and organise prompts in folders, with one-click copy.
+
+Supported AI platforms: **ChatGPT** (chatgpt.com, ProseMirror & textarea composers), **Claude** (claude.ai, ProseMirror), **Google Gemini** (gemini.google.com, Quill).
+
+## Free vs Pro
+
+| | Free | Pro — $9 once |
+|---|---|---|
+| Saved prompts / folders | 10 prompts, 3 folders | Unlimited |
+| `/p`, `Alt+P`, search, copy | Unlimited | Unlimited |
+| `{{variable}}` mini-forms with defaults & live preview | — | Yes |
+| JSON backup & restore | — | Yes |
+
+Pro is activated with a Gumroad license key inside the popup (the key arrives with the receipt). No subscription.
+
+## Privacy
+
+- Your prompt vault is stored in your browser's local extension storage, on your device.
+- No analytics, telemetry, ads or external scripts.
+- Permissions: `storage` and `activeTab` only, with strict Manifest V3 CSP.
+- The only network request is the optional Gumroad license check.
+- Full policy: [PRIVACY_POLICY.md](PRIVACY_POLICY.md)
 
 ## Project Structure
 
@@ -60,3 +94,11 @@ python scripts/generate_icons.py
 python tests/test_runner.py
 python scripts/build_package.py
 ```
+
+## Also by CleanParse Lab
+
+- **ChatTable** — export AI chat tables to real Excel, CSV and Markdown · [Chrome](https://chromewebstore.google.com/detail/gfihfoihjnlghgjdbbbgkjamblibgpni) · [Edge](https://microsoftedge.microsoft.com/addons/detail/ekbeabkhlfkgncbcabmcfbgijfmangpe)
+
+## Listed on
+
+- [PromptKit on ExtensionFinder](https://extensionfinder.io/extension/promptkit-p-prompt-vault-variables-for-chatgpt-claude-gemini)
